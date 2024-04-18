@@ -168,7 +168,7 @@ for (notification in connectionLoop.notifications) {
 val blockingConnection = PgBlockingConnection.connect(connectOptions)
 // Receives all pending notifications
 val notifications = blockingConnection.getNotifications()
-for (notification in connectionLoop.notifications) {
+for (notification in notifications) {
     println(notification)
 }
 ```

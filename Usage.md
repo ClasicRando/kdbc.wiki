@@ -15,7 +15,7 @@ println(text) // KDBC Docs
 connection.close()
 ```
 
-Like most database drivers, it is recommended to allows close connections as
+Like most database drivers, it is recommended to always close connections as
 soon as you are done with them. This can be done with a call to
 `Connection.close()` but like with `AutoCloseable` objects in Kotlin, there is
 an extension method `Connection.use` which will always close a connection when

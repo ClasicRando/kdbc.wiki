@@ -97,6 +97,39 @@ suspend fun main() {
 }
 ```
 
+The last feature of the query API is the prepared query batching. This allows database clients
+to use custom features to improve query performance for executing multiple queries are the
+same query multiple times with different parameters. In any case, the batch is created using
+the `AsyncConnection/BlockingConnection.createPreparedQueryBatch()` which returns a query batch
+object. With this object you can add more prepared queries and then add parameters to those queries.
+
+```kotlin
+val connectOptions = PgConnectOptions(
+  host = "localhost",
+  port = 5342U,
+  username = "username",
+  password = "yourSecretPassword",
+  applicationName = "MyFirstKdbcProject"
+)
+const val query1 = "INSERT INTO temp_table(field_1,field2) VALUES ($1,$2)"
+const val query2 = "INSERT INTO other_table(field_1) VALUES ($1)"
+
+suspend fun main() {
+  Postgres.asyncConnection(connectOption = connectOptions).use { conn: PgConnection ->
+    val batch = conn.createPreparedQueryBatch()
+    batch.addPreparedQuery(query1)
+      .bind(1)
+      .bind(2)
+    batch.addPreparedQuery(query1)
+      .bind(3)
+      .bind(4)
+    batch.addPreparedQuery(query2)
+      .bind(5)
+    batch.executeQueries(query2)
+  }
+}
+```
+
 ### Connection Pooling
 By default, connections are pooled based upon unique connect options provided
 to the database vendor's specific `Connection.connect()` methods. This means

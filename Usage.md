@@ -2,57 +2,63 @@
 ### Query API
 Usage with the high level Query API
 ```kotlin
-val connectOptions = PgConnectOptions(
-      host = "localhost",
-      port = 5342U,
-      username = "username",
-      password = "yourSecretPassword",
-      applicationName = "MyFirstKdbcProject"
-)
-val connection = Postgres.connection(connectOption = connectOptions)
-val text: String = connection.query("SELECT 'KDBC Docs'").fetchScalar()
-println(text) // KDBC Docs
-connection.close()
+suspend fun main() {
+  val connectOptions = PgConnectOptions(
+    host = "localhost",
+    port = 5342U,
+    username = "username",
+    password = "yourSecretPassword",
+    applicationName = "MyFirstKdbcProject"
+  )
+  val connection = Postgres.asyncConnection(connectOption = connectOptions)
+  val text: String = connection.createQuery("SELECT 'KDBC Docs'").fetchScalar()
+  println(text) // KDBC Docs
+  connection.close()
+}
 ```
 
 Like most database drivers, it is recommended to always close connections as
 soon as you are done with them. This can be done with a call to
-`Connection.close()` but like with `AutoCloseable` objects in Kotlin, there is
-an extension method `Connection.use` which will always close a connection when
+`AsyncConnection.close()` but like with `AutoCloseable` objects in Kotlin, there is
+an extension method `AsyncConnection.use` which will always close a connection when
 the scope of the method ends (including non-local returns).
 ```kotlin
-val connectOptions = PgConnectOptions(
-      host = "localhost",
-      port = 5342U,
-      username = "username",
-      password = "yourSecretPassword",
-      applicationName = "MyFirstKdbcProject"
-)
-// The connection is provided as an argument to the inlined lambda and the connection is always
-// closed before exiting the block 
-Postgres.connection(connectOption = connectOptions).use { conn: PgConnection ->
-    val text: String = conn.query("SELECT 'KDBC Docs'").fetchScalar()
+suspend fun main() {
+  val connectOptions = PgConnectOptions(
+    host = "localhost",
+    port = 5342U,
+    username = "username",
+    password = "yourSecretPassword",
+    applicationName = "MyFirstKdbcProject"
+  )
+  // The connection is provided as an argument to the inlined lambda and the connection is always
+  // closed before exiting the block 
+  Postgres.asyncConnection(connectOption = connectOptions).use { conn: PgConnection ->
+    val text: String = conn.createQuery("SELECT 'KDBC Docs'").fetchScalar()
     println(text) // KDBC Docs
+  }
 }
 ```
 
 Using the Query API you can bind parameters to the statement to send data to
 the server with the query.
 ```kotlin
-val connectOptions = PgConnectOptions(
-      host = "localhost",
-      port = 5342U,
-      username = "username",
-      password = "yourSecretPassword",
-      applicationName = "MyFirstKdbcProject"
-)
-// The connection is provided as an argument to the inlined lambda and the connection is always
-// closed before exiting the block
-Postgres.connection(connectOption = connectOptions).use { conn: PgConnection ->
-    conn.query("CALL your_stored_procedure($1, $2)")
+suspend fun main() {
+  val connectOptions = PgConnectOptions(
+    host = "localhost",
+    port = 5342U,
+    username = "username",
+    password = "yourSecretPassword",
+    applicationName = "MyFirstKdbcProject"
+  )
+  // The connection is provided as an argument to the inlined lambda and the connection is always
+  // closed before exiting the block
+  Postgres.asyncConnection(connectOption = connectOptions).use { conn: PgConnection ->
+    conn.createPreparedQuery("CALL your_stored_procedure($1, $2)")
         .bind(1)
         .bind("KDBC Docs")
         .execute()
+  }
 }
 ```
 
@@ -80,11 +86,14 @@ val connectOptions = PgConnectOptions(
   password = "yourSecretPassword",
   applicationName = "MyFirstKdbcProject"
 )
-// The connection is provided as an argument to the inlined lambda and the connection is always
-// closed before exiting the block
-Postgres.connection(connectOption = connectOptions).use { conn: PgConnection ->
-    val rows = conn.query("SELECT 1 id, 'KDBC Docs' string_value").fetchAll(TableRowParser)
+
+suspend fun main() {
+  // The connection is provided as an argument to the inlined lambda and the connection is always
+  // closed before exiting the block
+  Postgres.asyncConnection(connectOption = connectOptions).use { conn: PgConnection ->
+    val rows = conn.createQuery("SELECT 1 id, 'KDBC Docs' string_value").fetchAll(TableRowParser)
     println(rows.joinToString(prefix = "[", postfix = "]")) // [TableRow(id=1,text=KDBC Docs)]
+  }
 }
 ```
 
@@ -98,29 +107,6 @@ default behaviour. In our opinion, the trade-offs are worth it because it means
 you get to reuse physical TCP connections by default, so you might only need to
 create 1 connection during the lifecycle of your application and never have to
 create another one again.
-
-### Low level API
-Usage with the low level API that uses `StatementResult` which is a collection
-of `QueryResult`s that contains rows as a `ResultSet`. Each of these types are
-iterable allowing you to use hook into the extension methods the Kotlin stdlib
-provides.
-```kotlin
-val connectOptions = PgConnectOptions(
-    host = "localhost",
-    port = 5342U,
-    username = "username",
-    password = "yourSecretPassword",
-    applicationName = "MyFirstKdbcProject"
-)
-val connection = Postgres.connection(connectOption = connectOptions)
-val statementResult = connection.sendQuery("SELECT 'KDBC Docs'")
-val queryResult = statementResult[0]
-println(queryResult.rowAffected) // 1
-println(queryResult.rows.columnCount) // 1
-val rows = queryResult.toList()
-println(rows.size) // 1
-println(rows[0].getString(0)) // KDBC Docs
-```
 
 ### Blocking Connections
 Although the main focus of this library is to let Kotlin shine with suspending

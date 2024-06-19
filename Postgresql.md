@@ -14,7 +14,7 @@
 | interval                        | kotlinx.datetime.DateTimePeriod |
 | money                           | PgMoney*                        |
 | numeric                         | java.math.BigDecimal            |
-| timestamp                       | kotlinx.datetime.LocalDateTime  |
+| timestamp                       | kotlinx.datetime.Instant        |
 | timestamptz                     | DateTime*                       |
 | date                            | kotlinx.datetime.LocalDate      |
 | time                            | kotlinx.datetime.LocalTime      |
@@ -44,8 +44,8 @@ for the lifetime of the pool which is generally the application life)
 Take this composite definition:
 ```postgres-psql
 CREATE TYPE my_type AS (
-    id int,
-    text_value text
+  id int,
+  text_value text
 );
 ```
 
@@ -53,7 +53,7 @@ That can be represented as a data class and registered with the connections.
 ```kotlin
 data class MyType(val id: Int, val textValue: String)
 
-val connection = Postgres.connection(connectOptions)
+val connection = Postgres.asyncConnection(connectOptions)
 connection.registerCompositeType<MyType>("my_type")
 ```
 
@@ -71,12 +71,12 @@ CREATE TYPE my_enum AS ENUM ('First', 'Second', 'Third');
 That can be represented as an enum class and registered with the connections.
 ```kotlin
 enum class MyEnum {
-    First,
-    Second,
-    Third,
+  First,
+  Second,
+  Third,
 }
 
-val connection = Postgres.connection(connectOptions)
+val connection = Postgres.asyncConnection(connectOptions)
 connection.registerEnumType<MyEnum>("my_enum")
 ```
 
@@ -85,45 +85,42 @@ exactly. It also writes the `Enum.name` exactly so make sure they match the
 database value.
 
 ## Copy
-Copy statements are supported for `COPY FROM` and `COPY TO`. The API depends on
-if you are using a `PgConnection` or `PgBlockingConnection` since the
-suspending connection works with `Flow`s while the blocking version works with
-`Sequence`s. There is also a custom type, `CopyStatement` that is used in place
-of a hand created copy query. `CopyStatement` provides all the features that a
-raw copy query provides but with some guardrails to avoid issues (such as
-specifying the wrong value for options).
+Copy statements are supported for `COPY FROM` and `COPY TO`. There is also a custom
+type, `CopyStatement` that is used in place of a hand created copy query. `CopyStatement`
+provides all the features that a raw copy query provides but with some guardrails
+to avoid issues (such as specifying the wrong value for options).
 
-To interact with the copy API, there are methods on `PgConnection` and
+To interact with the copy API, there are methods on `PgAsyncConnection` and
 `PgBlockingConnection` called:
 
-- `copyIn`, accepts a `CopyStatement` and `Flow` of data, finally executing a `COPY FROM` query with the data `Flow` to write all the data to the target table 
-- `copyOut`, accepts a `CopyStatement` and executes a `COPY TO` query to read all data from the target table
-
-In both cases the only COPY type supported is text variants (i.e. binary
-encoding is not supported....yet!) and data is always in `ByteArray` format so
-the user must encode data into `ByteArray`s to represent the ingested text data
-and decode the received `ByteArray`s as text data. Future improvements would be
-to allow encoding and decoding data as rows.
+- `copyIn`
+- `copyOut`
 
 ```postgres-psql
 CREATE TABLE test_table (
-    id int,
-    text_value text
+  id int,
+  text_value text
 ) AS
 SELECT 1, 'SQL data';
 ```
 ```kotlin
 val rows = flowOf(
-    "2,KDBC Docs\n".toByteArray(),
-    "3,Extra Row\n".toByteArray(),
+  "2,KDBC Docs\n".toByteArray(),
+  "3,Extra Row\n".toByteArray(),
 )
-val copyStatement = CopyStatement(
-    tableName = "test_table",
-    schemaname = "public",
-    columns = listOf(),
-    format = CopyFormat.CSV,
+const val TABLE_NAME = "test_table"
+const val SCHEMA_NAME = "public"
+val copyInStatement = CopyStatement.TableFromCsv(
+  tableName = TABLE_NAME,
+  schemaname = SCHEMA_NAME,
 )
-Postgres.connection(connectOptions).use { conn: PgConnection ->
+val copyOutStatement = CopyStatement.TableToCsv(
+  tableName = TABLE_NAME,
+  schemaname = SCHEMA_NAME,
+)
+
+suspend fun main() {
+  Postgres.connection(connectOptions).use { conn: PgConnection ->
     conn.copyIn(copyStatement, rows)
     /*
         This prints:
@@ -131,44 +128,47 @@ Postgres.connection(connectOptions).use { conn: PgConnection ->
         2,KDBC Docs
         3,Extra Row
      */
-    conn.copyOut(copyStatement).collect { row: ByteArray ->
-        print(String(row))
+    val queryResult: QueryResult = conn.copyOut(copyStatement)
+    queryResult.rows.forEach { row: DataRow ->
+      print("${row.id},${row.textValue}")
     }
+    /*
+        This prints:
+        1,SQL data
+        2,KDBC Docs
+        3,Extra Row
+     */
+  }
 }
 ```
 
+Adding onto the `COPY FROM` raw data API, there is also the ability to provide data through an `InputStream`
+(java), a `Source` (kotlinx-io), a `List<PgCsvCopyRow>`, and a `List<PgBinaryCopyRow>`. For `InputStream`
+and `Source` the data is reading the bytes as passing them forward to the database. For `PgCsvCopyRow` and
+`PgBinaryCopyRow`, the interfaces provide the ability to encode the data as either CSV rows or binary data
+rows that are then passed the server.
+
+Adding onto the `COPY TO` raw data API, there is also the ability to read the raw bytes into an
+`OutputStream` (java), and a `Sink` (kotlinx-io).
+
 ## Listen/Notify
 Postgresql databases support a `LISTEN/NOTIFY` protocol to subscribe to a
-desired channel and publish asynchronous messages to subscribers. This is
-supported for both blocking and suspending connection variants but differ in
-how notifications are collected. For `PgConnection`, messages are parsed as
-they arrive to the client so notifications are always accessible through
-`PgConnection.notifications` as a `ReceiveChannel`. This means you can listen
-to messages outside the regular message flow in suspending connection. For
-`PgBlockingConnection`, messages are parsed as needed so the connection needs
-to flush the message buffer to ensure all messages have been received before
-returning any pending messages to the caller. This means the connection will be
-blocked during this operation whereas the suspending connection will be free to
-execute queries as the caller tries to receive the next notification.
+desired channel and publish asynchronous messages to subscribers. For both connection
+types, messages are parsed as needed so the connection needs to flush the message
+buffer to ensure all messages have been received before returning any pending messages
+to the caller.
 ```kotlin
-// Suspending Variant (receive)
-val connection = Postgres.connection(connectOptions)
-// Suspend until the next notification is available
-val notification: PgNotification = connection.notifications.receive()
-println(notification)
-
-// Suspending Variant (loop)
-val connectionLoop = Postgres.connection(connectOptions)
-// Loops until the channel is closed
-for (notification in connectionLoop.notifications) {
+// Async
+val asyncConnection = Postgres.asyncConnection(connectOptions)
+// Receives all pending notifications
+for (notification in asyncConnection.getNotifications()) {
     println(notification)
 }
 
 // Blocking
-val blockingConnection = PgBlockingConnection.connect(connectOptions)
+val blockingConnection = Postgres.blockingConnection(connectOptions)
 // Receives all pending notifications
-val notifications = blockingConnection.getNotifications()
-for (notification in notifications) {
+for (notification in blockingConnection.getNotifications()) {
     println(notification)
 }
 ```
@@ -198,8 +198,7 @@ sequentially, all queries can be sent for processing and the results are pooled
 into a single result to avoid continuous call and response messages from the
 server between queries.
 
-To execute queries pipelined, either use the `pipelineQueries` method on the
-postgresql connection object, or use the batch query API which utilizes query
+To execute queries pipelined, use the batch query API which utilizes query
 pipelining for postgresql connections.
 
 One big limitation to using pipelined queries is how the server treats each

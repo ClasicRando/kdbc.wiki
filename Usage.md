@@ -152,6 +152,4 @@ non-suspending functions and blocking collection types (i.e. `Sequence` over
 encoding and decoding values, so most of the code can be shared.
 
 ### SSL
-Unfortunately, I have yet to fully understand how to implement SSL using Ktor
-or Java sockets, but we have that as a feature that is needed before this
-library can be used more broadly.
+SSL support has been added for async connections as of `V0.0.3`. The option will be selected automatically if you use default connection settings and the database server accepts/requires SSL connections. Blocking connections would be more platform specific and I'm not even sure I will keep the blocking part of the library.
